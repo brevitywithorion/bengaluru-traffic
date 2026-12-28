@@ -225,6 +225,9 @@ def main():
     ap.add_argument("--weather", help="CSV from fetch_weather.py to fill gaps in observed rain")
     args = ap.parse_args()
 
+    if not os.path.exists(args.data):
+        ap.error(f"No data at {args.data}. Run collector.py or demo_data.py first.")
+
     W, names, df = load_wide(args.data)
     rain, rain_source = load_rain(df, args.weather)
     dates = sorted(set(W.index.date))

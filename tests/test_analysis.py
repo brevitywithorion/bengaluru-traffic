@@ -9,6 +9,7 @@ import pytest
 import analyze
 import config
 import demo_data
+import fetch_weather
 import forecast
 from providers import CSV_FIELDS
 
@@ -403,3 +404,33 @@ def test_forecast_model_beats_live_traffic_baseline(tmp_path, monkeypatch, inter
     for h in (30, 60):
         assert m.loc[(h, "model"), "mape_peak"] < m.loc[(h, "now"), "mape_peak"]
     assert (tmp_path / "forecast" / "example.png").exists()
+
+
+
+def test_demo_data_writes_plain_filename_in_current_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["demo_data.py", "--days", "1", "--out", "demo.csv"])
+
+    demo_data.main()
+
+    assert Path("demo.csv").is_file()
+
+
+def test_forecast_reports_missing_data_file(tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "missing.csv"
+    monkeypatch.setattr(sys, "argv", ["forecast.py", str(missing)])
+
+    with pytest.raises(SystemExit) as exc_info:
+        forecast.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_fetch_weather_reports_missing_data_file(tmp_path, monkeypatch):
+    missing = tmp_path / "missing.csv"
+    monkeypatch.setattr(sys, "argv", ["fetch_weather.py", str(missing)])
+
+    with pytest.raises(SystemExit) as exc_info:
+        fetch_weather.main()
+
+    assert exc_info.value.code == f"No data at {missing}. Run collector.py or demo_data.py first."
