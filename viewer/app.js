@@ -112,7 +112,7 @@
     }
     if (layer.id === "roads") {
       const v = sc.speedArr[binAt(t) * data.congestion_edges.length + index], g = edges[object];
-      const s = v === window.OrrCore.NO_DATA ? "no vehicles entered in this 5 min" : `${Math.round(100 * v / 254)}% of free-flow speed`;
+      const s = v === window.OrrCore.NO_DATA ? "no speed data for this 5 min" : `${Math.round(100 * v / 254)}% of free-flow speed`;
       return `${g.cls}${g.orr ? " · Outer Ring Road" : ""}\n${s}`;
     }
     return null;

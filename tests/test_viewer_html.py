@@ -15,3 +15,16 @@ def test_phone_layout_does_not_hide_the_simulation_label():
     phone = HTML.split("@media (max-width: 760px)", 1)[1]
     hidden = [line for line in phone.splitlines() if "display: none" in line]
     assert hidden and all("sim-note" not in line for line in hidden)
+
+
+def test_legend_and_tooltip_explain_roads_without_speed_data():
+    viewer = Path(__file__).parents[1] / "viewer"
+    core = (viewer / "core.js").read_text(encoding="utf-8")
+    app = (viewer / "app.js").read_text(encoding="utf-8")
+    assert "if (v === NO_DATA) return [90, 104, 130, 70];" in core
+    assert (
+        '<div class="sw" style="background:rgba(90, 104, 130, 0.275)"></div>'
+        "<div>No speed data for this 5 minutes. Check the queue columns.</div>"
+    ) in HTML
+    assert '"no speed data for this 5 min"' in app
+    assert "no vehicles entered" not in app
