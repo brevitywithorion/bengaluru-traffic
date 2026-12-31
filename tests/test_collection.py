@@ -305,3 +305,103 @@ def test_fetch_weather_writes_ist_timestamps(tmp_path, monkeypatch):
     assert "start_date=2026-11-02" in seen[0] and "end_date=2026-11-03" in seen[0]
     assert (tmp_path / "weather.csv").read_text().splitlines() == [
         "timestamp,precip_mm", "2026-11-02T08:15:00+05:30,0.0", "2026-11-02T08:30:00+05:30,1.5"]
+
+
+@pytest.fixture
+def offline_aws_client(monkeypatch):
+    import boto3
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_REGION", config.AWS_REGION)
+    monkeypatch.setattr(providers, "_geo", None)
+    real_client = boto3.client
+    created = []
+
+    def factory(*args, **kwargs):
+        client = real_client(*args, **kwargs)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(boto3, "client", factory)
+    yield created
+    for client in created:
+        client.close()
+
+
+def test_aws_route_client_has_bounded_timeouts_and_retries(monkeypatch, offline_aws_client):
+    import math
+
+    import boto3
+
+    factory = boto3.client
+
+    def responding_factory(*args, **kwargs):
+        client = factory(*args, **kwargs)
+        client.calculate_routes = lambda **kw: {"Routes": [{"Summary": {"Distance": 1500, "Duration": 240}}]}
+        return client
+
+    monkeypatch.setattr(boto3, "client", responding_factory)
+    assert providers.aws_route((12.9, 77.6), (12.95, 77.65)) == (1500, 240, None)
+    (client,) = offline_aws_client
+    cfg = client.meta.config
+    assert cfg.connect_timeout == 3
+    assert cfg.read_timeout == 5
+    assert cfg.retries == {"total_max_attempts": 2, "mode": "standard"}
+
+    segments = sum(len(config.segments(direction)) for direction in config.DIRECTIONS)
+    waves = math.ceil(segments / 8)
+    lookups = waves * (1 + len(config.BENCHMARK_HORIZONS_MIN))
+    rain_timeout = 20
+    retry_backoff = 1
+    budget = rain_timeout + lookups * (
+        cfg.retries["total_max_attempts"] * max(cfg.connect_timeout, cfg.read_timeout) + retry_backoff
+    )
+    assert budget < 120
+
+
+@pytest.mark.parametrize("failure", ["read", "connect", "benchmark"])
+def test_aws_timeout_saves_other_segments(monkeypatch, capsys, offline_aws_client, failure):
+    import boto3
+    from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
+
+    factory = boto3.client
+    _, _, start, _ = config.segments("N")[0]
+    stuck_origin = [start[1], start[0]]
+
+    def calculate_routes(**kw):
+        if kw["Origin"] == stuck_origin and (failure != "benchmark" or "DepartureTime" in kw):
+            if failure == "connect":
+                raise ConnectTimeoutError(endpoint_url="https://example.invalid")
+            raise ReadTimeoutError(endpoint_url="https://example.invalid")
+        return {"Routes": [{"Summary": {"Distance": 1500, "Duration": 240}}]}
+
+    def responding_factory(*args, **kwargs):
+        client = factory(*args, **kwargs)
+        client.calculate_routes = calculate_routes
+        return client
+
+    monkeypatch.setattr(boto3, "client", responding_factory)
+    # Create the shared client before worker threads start.
+    providers.aws_route((0, 0), (1, 1))
+    monkeypatch.setattr(config, "PROVIDER", "aws")
+    monkeypatch.setattr(providers, "rain", lambda now: [0.0] * len(providers.RAIN_FIELDS))
+    puts = []
+    monkeypatch.setattr(lambda_function.s3, "put_object", lambda **kw: puts.append(kw))
+    monkeypatch.setenv("BUCKET", "test-bucket")
+
+    result = lambda_function.handler({}, None)
+    expected = 14 if failure == "benchmark" else 13
+    assert result["segments"] == expected
+    (put,) = puts
+    saved = list(csv.DictReader(io.StringIO(put["Body"].decode())))
+    assert len(saved) == expected
+    err = capsys.readouterr().err
+    assert "N1" in err
+    if failure == "benchmark":
+        assert "+30min estimate failed" in err
+        row = next(r for r in saved if r["direction"] == "N" and r["seg_order"] == "1")
+        assert row["provider_eta_30_s"] == "" and row["provider_eta_60_s"] == ""
+    else:
+        assert "N1 failed" in err
+        assert not any(r["direction"] == "N" and r["seg_order"] == "1" for r in saved)
