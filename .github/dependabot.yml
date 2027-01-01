@@ -1,4 +1,4 @@
-# Weekly dependency update PRs; CI runs the full test suite on each one.
+# Grouped dependency update PRs; CI runs the full test suite on each one.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -8,6 +8,9 @@ updates:
     groups:
       python:
         patterns: ["*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -15,7 +18,13 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: terraform
     directory: /aws
     schedule:
       interval: monthly
+    groups:
+      terraform:
+        patterns: ["*"]
